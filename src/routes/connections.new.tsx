@@ -1,0 +1,627 @@
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { useState } from "react";
+import { AppShell, Badge } from "@/components/AppShell";
+import {
+  CheckResultsList,
+  LevelSourceStep,
+  levelSourcesValid,
+  PrototypeScenarioPicker,
+  SourceEvidenceCards,
+  VerdictBanner,
+} from "@/components/VerificationWidgets";
+import { useApp } from "@/lib/store";
+import {
+  VERTICALS,
+  type Connection,
+  type ConnectionStatus,
+  type Corporate,
+  type PrototypeScenario,
+  type VerificationLevel,
+  type VerificationSource,
+  type Vertical,
+} from "@/lib/types";
+import { runVerification } from "@/lib/verification-engine";
+import type { VerificationRun } from "@/lib/types";
+import { ShieldCheck, ShieldOff, Loader2 } from "lucide-react";
+
+export const Route = createFileRoute("/connections/new")({
+  component: NewConnection,
+});
+
+type SetupMode = "Invite Corporate" | "Self Setup";
+type CorporateMode = "existing" | "new";
+
+interface FormState {
+  setupMode: SetupMode;
+  corporateMode: CorporateMode;
+  existingCorporateId?: string;
+  corporateName: string;
+  corporateReferenceId: string;
+  fullName: string;
+  email: string;
+  phone: string;
+  sendInvite: boolean;
+  verify: boolean;
+  vertical?: Vertical;
+  level?: VerificationLevel;
+  sources: VerificationSource[];
+  pan?: string;
+  cin?: string;
+  gst?: string;
+  epfo?: string;
+  udyam?: string;
+  scenario: PrototypeScenario;
+}
+
+function NewConnection() {
+  const navigate = useNavigate();
+  const corporates = useApp((s) => s.corporates);
+  const verificationEnabled = useApp((s) => s.verificationEnabled);
+  const addCorporate = useApp((s) => s.addCorporate);
+  const addConnection = useApp((s) => s.addConnection);
+  const addRun = useApp((s) => s.addRun);
+
+  const [form, setForm] = useState<FormState>({
+    setupMode: "Self Setup",
+    corporateMode: "existing",
+    corporateName: "",
+    corporateReferenceId: "",
+    fullName: "",
+    email: "",
+    phone: "",
+    sendInvite: false,
+    verify: false,
+    sources: [],
+    scenario: "pass",
+  });
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [verifyStatus, setVerifyStatus] = useState<"idle" | "running" | "done">("idle");
+  const [verifyRun, setVerifyRun] = useState<VerificationRun | null>(null);
+
+  const update = <K extends keyof FormState>(k: K, v: FormState[K]) => {
+    setForm((f) => ({ ...f, [k]: v }));
+    setVerifyStatus("idle");
+    setVerifyRun(null);
+  };
+
+  const willVerify =
+    form.corporateMode === "new" &&
+    form.verify &&
+    verificationEnabled &&
+    levelSourcesValid(form.level ?? null, form.sources);
+
+  const validate = (requireVerificationFields: boolean) => {
+    const e: Record<string, string> = {};
+    if (form.corporateMode === "existing") {
+      if (!form.existingCorporateId) e.existingCorporateId = "Please select a corporate";
+    } else {
+      if (!form.corporateName) e.corporateName = "Corporate name is required";
+      if (!form.corporateReferenceId) e.corporateReferenceId = "Corporate Reference ID is required";
+      if (form.verify) {
+        if (!form.vertical) e.vertical = "Please select a Company Vertical";
+        else if (verificationEnabled && !levelSourcesValid(form.level ?? null, form.sources))
+          e.level = "Select a level and the required number of sources";
+      }
+    }
+    if (
+      form.setupMode === "Invite Corporate" ||
+      (form.corporateMode === "new" && form.sendInvite)
+    ) {
+      if (!form.fullName) e.fullName = "Full name is required";
+      if (!form.email) e.email = "Email is required";
+    }
+    if (requireVerificationFields && willVerify) {
+      if (form.sources.includes("PAN") && !form.pan) e.pan = "PAN is required";
+      if (form.sources.includes("CIN") && !form.cin) e.cin = "CIN is required";
+      if (form.sources.includes("GST") && !form.gst) e.gst = "GSTIN is required";
+      if (form.sources.includes("EPFO") && !form.epfo) e.epfo = "EPFO ID is required";
+      if (form.sources.includes("UDYAM") && !form.udyam) e.udyam = "UDYAM Number is required";
+    }
+    setErrors(e);
+    return Object.keys(e).length === 0;
+  };
+
+  const runVerificationNow = async () => {
+    if (!validate(true) || !willVerify || !form.level) return;
+    setVerifyStatus("running");
+    setVerifyRun(null);
+    const run = await runVerification({
+      level: form.level,
+      sources: form.sources,
+      inputs: {
+        companyName: form.corporateName,
+        pan: form.pan,
+        cin: form.cin,
+        gstin: form.gst,
+        epfoId: form.epfo,
+        udyamNumber: form.udyam,
+      },
+      scenario: form.scenario,
+    });
+    setVerifyRun(run);
+    setVerifyStatus("done");
+  };
+
+  const submit = () => {
+    if (!validate(willVerify)) return;
+
+    let corporateId: string;
+    let corporateName: string;
+
+    if (form.corporateMode === "existing") {
+      const c = corporates.find((x) => x.id === form.existingCorporateId)!;
+      corporateId = c.id;
+      corporateName = c.companyName;
+    } else {
+      corporateId = crypto.randomUUID();
+      corporateName = form.corporateName;
+
+      const corp: Corporate = {
+        id: corporateId,
+        companyName: form.corporateName,
+        corporateReferenceId: form.corporateReferenceId,
+        contactName: form.fullName || undefined,
+        contactEmail: form.email || undefined,
+        createdAt: new Date().toISOString(),
+        vertical: form.verify ? form.vertical : undefined,
+        level: willVerify ? form.level : undefined,
+        sources: willVerify ? form.sources : undefined,
+        verificationStatus: !form.verify
+          ? "Verification Not Required"
+          : verifyRun
+            ? verifyRun.verdict === "VERIFIED"
+              ? "Verified"
+              : verifyRun.verdict === "PENDING_REVIEW"
+                ? "Pending Review"
+                : "Not Verified"
+            : "Not Verified",
+        latestVerificationRunId: verifyRun?.id,
+        score: verifyRun?.internalScore,
+      };
+      addCorporate(corp);
+      if (verifyRun) addRun({ ...verifyRun, corporateId });
+    }
+
+    const status: ConnectionStatus = form.setupMode === "Invite Corporate" ? "Pending" : "Active";
+    const connection: Connection = {
+      id: crypto.randomUUID(),
+      corporateId,
+      corporateName,
+      status,
+      setupMode: form.setupMode,
+      contactName: form.fullName || undefined,
+      contactEmail: form.email || undefined,
+      contactPhone: form.phone || undefined,
+      lastSynced: new Date().toISOString(),
+      createdAt: new Date().toISOString(),
+    };
+    addConnection(connection);
+    navigate({ to: "/connections" });
+  };
+
+  return (
+    <AppShell
+      title="Add New Connection"
+      subtitle="Create a connection and, optionally, a new corporate in one flow"
+    >
+      <div className="max-w-5xl">
+        <div className="rounded-xl border bg-card p-6 space-y-6">
+          <div className="inline-flex rounded-lg bg-muted p-1">
+            {(["Invite Corporate", "Self Setup"] as SetupMode[]).map((m) => (
+              <button
+                key={m}
+                onClick={() => update("setupMode", m)}
+                className={
+                  "px-4 py-2 rounded-md text-sm font-medium transition " +
+                  (form.setupMode === m
+                    ? "bg-card shadow-sm text-foreground"
+                    : "text-muted-foreground hover:text-foreground")
+                }
+              >
+                {m}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-6">
+            <Radio
+              label="Existing Corporate"
+              checked={form.corporateMode === "existing"}
+              onChange={() => update("corporateMode", "existing")}
+            />
+            <Radio
+              label="Add New Corporate"
+              checked={form.corporateMode === "new"}
+              onChange={() => update("corporateMode", "new")}
+            />
+          </div>
+
+          {form.corporateMode === "existing" ? (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+              <Field label="Corporate Name" required error={errors.existingCorporateId}>
+                <Select
+                  value={form.existingCorporateId || ""}
+                  onChange={(v) => update("existingCorporateId", v || undefined)}
+                  options={[
+                    {
+                      value: "",
+                      label: corporates.length
+                        ? "Select corporate"
+                        : "No corporates yet — add a new one",
+                    },
+                    ...corporates.map((c) => ({ value: c.id, label: c.companyName })),
+                  ]}
+                  disabled={corporates.length === 0}
+                />
+              </Field>
+              <Field label="Corporate Reference ID">
+                <Input
+                  value={
+                    corporates.find((c) => c.id === form.existingCorporateId)
+                      ?.corporateReferenceId || ""
+                  }
+                  onChange={() => {}}
+                  placeholder="Auto-filled from selected corporate"
+                  disabled
+                />
+              </Field>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+              <Field label="Corporate Name" required error={errors.corporateName}>
+                <Input
+                  value={form.corporateName}
+                  onChange={(v) => update("corporateName", v)}
+                  placeholder="Enter corporate name"
+                />
+              </Field>
+              <Field label="Corporate Reference ID" required error={errors.corporateReferenceId}>
+                <Input
+                  value={form.corporateReferenceId}
+                  onChange={(v) => update("corporateReferenceId", v)}
+                  placeholder="Enter reference ID"
+                />
+              </Field>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+            <Field
+              label="Full Name"
+              required={form.setupMode === "Invite Corporate"}
+              error={errors.fullName}
+            >
+              <Input
+                value={form.fullName}
+                onChange={(v) => update("fullName", v)}
+                placeholder="Enter full name"
+              />
+            </Field>
+            <Field
+              label="Email Address"
+              required={form.setupMode === "Invite Corporate"}
+              error={errors.email}
+            >
+              <Input
+                value={form.email}
+                onChange={(v) => update("email", v)}
+                placeholder="name@company.com"
+              />
+            </Field>
+            <Field label="Phone Number">
+              <Input
+                value={form.phone}
+                onChange={(v) => update("phone", v)}
+                placeholder="+91 98765 43210"
+              />
+            </Field>
+          </div>
+
+          {form.corporateMode === "new" && form.setupMode === "Self Setup" && (
+            <div className="flex items-center justify-between rounded-lg border p-4">
+              <div className="text-sm font-medium">Send invite email to corporate</div>
+              <Toggle checked={form.sendInvite} onChange={(v) => update("sendInvite", v)} />
+            </div>
+          )}
+
+          {form.corporateMode === "new" && (
+            <div className="rounded-xl border bg-surface/40 p-5 space-y-5">
+              <div className="flex items-start gap-3">
+                <div
+                  className={
+                    "h-10 w-10 rounded-full flex items-center justify-center shrink-0 " +
+                    (form.verify ? "bg-primary-soft" : "bg-muted")
+                  }
+                >
+                  {form.verify ? (
+                    <ShieldCheck className="h-5 w-5 text-primary" />
+                  ) : (
+                    <ShieldOff className="h-5 w-5 text-muted-foreground" />
+                  )}
+                </div>
+                <div className="flex-1">
+                  <div className="font-semibold flex items-center gap-2">
+                    Verify this Corporate
+                    <Badge variant={form.verify ? "success" : "muted"}>
+                      {form.verify ? "On" : "Off"}
+                    </Badge>
+                  </div>
+                  <p className="text-sm text-muted-foreground mt-1">
+                    Select a Company Vertical, then a verification level and sources to verify this
+                    corporate inline, or skip to create it without verification.
+                  </p>
+                </div>
+                <Toggle checked={form.verify} onChange={(v) => update("verify", v)} />
+              </div>
+
+              {form.verify && (
+                <>
+                  <Field label="Company Vertical" required error={errors.vertical}>
+                    <Select
+                      value={form.vertical || ""}
+                      onChange={(v) => update("vertical", (v as Vertical) || undefined)}
+                      options={[
+                        { value: "", label: "Select Company Vertical" },
+                        ...VERTICALS.map((v) => ({ value: v, label: v })),
+                      ]}
+                    />
+                  </Field>
+
+                  {form.vertical && !verificationEnabled && (
+                    <div className="rounded-lg border bg-muted/40 p-3 text-xs text-muted-foreground">
+                      Verification is currently turned off workspace-wide in{" "}
+                      <Link
+                        to="/settings/verification-flows"
+                        className="text-primary font-medium hover:underline"
+                      >
+                        Settings
+                      </Link>
+                      . This corporate will be created without verification.
+                    </div>
+                  )}
+
+                  {form.vertical && verificationEnabled && (
+                    <>
+                      <LevelSourceStep
+                        level={form.level ?? null}
+                        sources={form.sources}
+                        onLevelChange={(l) => update("level", l)}
+                        onSourcesChange={(s) => update("sources", s)}
+                      />
+                      {errors.level && (
+                        <div className="text-xs text-destructive">{errors.level}</div>
+                      )}
+                    </>
+                  )}
+
+                  {form.vertical &&
+                    verificationEnabled &&
+                    levelSourcesValid(form.level ?? null, form.sources) && (
+                      <>
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                          {form.sources.includes("PAN") && (
+                            <Field label="PAN" required error={errors.pan}>
+                              <Input
+                                value={form.pan || ""}
+                                onChange={(v) => update("pan", v.toUpperCase())}
+                                placeholder="AABCU9603R"
+                              />
+                            </Field>
+                          )}
+                          {form.sources.includes("CIN") && (
+                            <Field label="CIN" required error={errors.cin}>
+                              <Input
+                                value={form.cin || ""}
+                                onChange={(v) => update("cin", v.toUpperCase())}
+                                placeholder="U72900KA2018PTC112233"
+                              />
+                            </Field>
+                          )}
+                          {form.sources.includes("GST") && (
+                            <Field label="GSTIN" required error={errors.gst}>
+                              <Input
+                                value={form.gst || ""}
+                                onChange={(v) => update("gst", v.toUpperCase())}
+                                placeholder="29AABCU9603R1Z2"
+                              />
+                            </Field>
+                          )}
+                          {form.sources.includes("EPFO") && (
+                            <Field label="EPFO Establishment ID" required error={errors.epfo}>
+                              <Input
+                                value={form.epfo || ""}
+                                onChange={(v) => update("epfo", v.toUpperCase())}
+                                placeholder="KDMAL1234567000"
+                              />
+                            </Field>
+                          )}
+                          {form.sources.includes("UDYAM") && (
+                            <Field label="UDYAM Number" required error={errors.udyam}>
+                              <Input
+                                value={form.udyam || ""}
+                                onChange={(v) => update("udyam", v.toUpperCase())}
+                                placeholder="UDYAM-KA-03-0012345"
+                              />
+                            </Field>
+                          )}
+                        </div>
+
+                        <PrototypeScenarioPicker
+                          value={form.scenario}
+                          onChange={(v) => update("scenario", v)}
+                        />
+
+                        {verifyStatus !== "done" && (
+                          <div className="flex items-center gap-3">
+                            <button
+                              onClick={runVerificationNow}
+                              disabled={verifyStatus === "running"}
+                              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border text-sm font-medium hover:bg-muted disabled:opacity-60"
+                            >
+                              {verifyStatus === "running" && (
+                                <Loader2 className="h-4 w-4 animate-spin" />
+                              )}
+                              {verifyStatus === "running" ? "Running…" : "Run Verification"}
+                            </button>
+                          </div>
+                        )}
+                        {verifyStatus === "done" && verifyRun && (
+                          <div className="space-y-4">
+                            <VerdictBanner verdict={verifyRun.verdict} />
+                            <div className="rounded-xl border bg-card p-4">
+                              <h4 className="font-semibold mb-3 text-sm">
+                                Match / Mismatch Checks
+                              </h4>
+                              <CheckResultsList results={verifyRun.checkResults} />
+                            </div>
+                            <div className="rounded-xl border bg-card p-4">
+                              <h4 className="font-semibold mb-3 text-sm">Retrieved Details</h4>
+                              <SourceEvidenceCards executions={verifyRun.sourceExecutions} />
+                            </div>
+                          </div>
+                        )}
+                      </>
+                    )}
+                </>
+              )}
+            </div>
+          )}
+        </div>
+
+        <div className="flex items-center justify-between pt-6">
+          <button
+            onClick={() => navigate({ to: "/connections" })}
+            className="px-5 py-2.5 rounded-lg border text-sm font-medium hover:bg-muted"
+          >
+            Back
+          </button>
+          <button
+            onClick={submit}
+            className="px-6 py-2.5 rounded-lg bg-primary text-primary-foreground text-sm font-semibold hover:opacity-90"
+          >
+            Save Connection
+          </button>
+        </div>
+      </div>
+    </AppShell>
+  );
+}
+
+function Field({
+  label,
+  required,
+  error,
+  children,
+}: {
+  label: string;
+  required?: boolean;
+  error?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <label className="block">
+      <div className="text-sm font-medium mb-1.5">
+        {label} {required && <span className="text-destructive">*</span>}
+      </div>
+      {children}
+      {error && <div className="text-xs text-destructive mt-1">{error}</div>}
+    </label>
+  );
+}
+
+function Input({
+  value,
+  onChange,
+  placeholder,
+  disabled,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  placeholder?: string;
+  disabled?: boolean;
+}) {
+  return (
+    <input
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      placeholder={placeholder}
+      disabled={disabled}
+      className="w-full h-11 px-3 rounded-lg border bg-card text-sm focus:outline-none focus:ring-2 focus:ring-ring/30 disabled:opacity-60"
+    />
+  );
+}
+
+function Select({
+  value,
+  onChange,
+  options,
+  disabled,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  options: { value: string; label: string; disabled?: boolean }[];
+  disabled?: boolean;
+}) {
+  return (
+    <select
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      disabled={disabled}
+      className="w-full h-11 px-3 rounded-lg border bg-card text-sm focus:outline-none focus:ring-2 focus:ring-ring/30 disabled:opacity-60"
+    >
+      {options.map((o) => (
+        <option key={o.value} value={o.value} disabled={o.disabled}>
+          {o.label}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+function Radio({
+  label,
+  checked,
+  onChange,
+}: {
+  label: string;
+  checked: boolean;
+  onChange: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onChange}
+      className="flex items-center gap-2 text-sm font-medium"
+    >
+      <span
+        className={
+          "h-4 w-4 rounded-full border flex items-center justify-center " +
+          (checked ? "border-primary" : "border-muted-foreground/40")
+        }
+      >
+        {checked && <span className="h-2 w-2 rounded-full bg-primary" />}
+      </span>
+      {label}
+    </button>
+  );
+}
+
+function Toggle({ checked, onChange }: { checked: boolean; onChange: (v: boolean) => void }) {
+  return (
+    <button
+      type="button"
+      onClick={() => onChange(!checked)}
+      className={
+        "relative h-6 w-11 rounded-full transition shrink-0 " +
+        (checked ? "bg-primary" : "bg-muted")
+      }
+    >
+      <span
+        className={
+          "absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition " +
+          (checked ? "left-[22px]" : "left-0.5")
+        }
+      />
+    </button>
+  );
+}
