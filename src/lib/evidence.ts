@@ -120,7 +120,10 @@ export function evidenceFromCin(
     statuses: {
       sourceStatus,
       rawSourceStatus: r.status || null,
-      filingStatus: r.statusForEfiling || null,
+      // `statusForEfiling` is an ACTIVE/INACTIVE e-filing eligibility flag, not
+      // a Filed/Not-Filed return status — CIN Detailed doesn't expose genuine
+      // return-filing data, so leave filingStatus unset (FILING_STATUS
+      // evaluates to UNAVAILABLE for CIN rather than a false FAIL).
       complianceStatus: r.activeCompliance || null,
     },
     evidence: { directors: r.directorDetails },
@@ -163,9 +166,17 @@ export function evidenceFromGst(
       coverage: null,
       commencement: null,
     },
-    activities: [r.NatureOfBusinessActivities, r.NatureOfCoreBusinessActivity].filter(
-      Boolean,
-    ) as string[],
+    // NatureOfBusinessActivities/NatureOfCoreBusinessActivity are generic GST
+    // taxpayer-classification boilerplate ("Supplier of Services") shared by
+    // almost every registration, so they carry no real signal for activity
+    // parity. The registered goods/services descriptions are the actual
+    // specific business activity and are what should be compared against
+    // other sources' business-activity text.
+    activities: [
+      r.NatureOfBusinessActivities,
+      r.NatureOfCoreBusinessActivity,
+      ...(r.goods_n_service?.services?.map((s) => s.description) || []),
+    ].filter(Boolean) as string[],
     statuses: {
       sourceStatus,
       rawSourceStatus: r["GSTIN / UIN Status"] || null,

@@ -320,3 +320,40 @@ export function allNonEmptySourceCombinations(): VerificationSource[][] {
   }
   return combos;
 }
+
+// ---------------------------------------------------------------------------
+// Per-check enable/disable overrides (settings.verification-flows.tsx +
+// verification-engine.ts). Overrides are keyed by a check's plain-language
+// label, which is stable/deterministic for a given level+sources combo (and,
+// by design, often reused across combos — e.g. "CIN status is valid" means
+// the same thing everywhere CIN appears, so disabling it once applies
+// uniformly). Absence of a key means "enabled" — this is what keeps existing
+// behavior unchanged until an admin explicitly disables something.
+// ---------------------------------------------------------------------------
+
+export function isCheckEnabled(overrides: Record<string, boolean>, label: string): boolean {
+  return overrides[label] !== false;
+}
+
+/** Filters a check list down to only the ones not explicitly disabled via overrides. */
+export function filterEnabledChecks<T extends { label: string }>(
+  checks: T[],
+  overrides: Record<string, boolean>,
+): T[] {
+  return checks.filter((c) => isCheckEnabled(overrides, c.label));
+}
+
+/**
+ * True when `label` is the last remaining enabled check among `checks` (given
+ * the current overrides) — used by the settings UI to stop an admin from
+ * disabling every check for a level+sources combo, which would leave nothing
+ * to gate the verdict.
+ */
+export function wouldDisableLastCheck(
+  checks: { label: string }[],
+  overrides: Record<string, boolean>,
+  label: string,
+): boolean {
+  const enabled = checks.filter((c) => isCheckEnabled(overrides, c.label));
+  return enabled.length === 1 && enabled[0].label === label;
+}

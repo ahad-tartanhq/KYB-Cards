@@ -1,6 +1,7 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { AppShell, Badge } from "@/components/AppShell";
 import { useApp } from "@/lib/store";
+import { LEVEL_INFO, levelSourcesValid } from "@/components/VerificationWidgets";
 import {
   ArrowRight,
   Building2,
@@ -22,7 +23,15 @@ export const Route = createFileRoute("/")({
 function Dashboard() {
   const corporates = useApp((s) => s.corporates);
   const verificationEnabled = useApp((s) => s.verificationEnabled);
+  const verificationLevel = useApp((s) => s.verificationLevel);
+  const verificationSources = useApp((s) => s.verificationSources);
   const connections = useApp((s) => s.connections);
+  const configured = levelSourcesValid(verificationLevel, verificationSources);
+  const verificationSummary = verificationEnabled
+    ? configured
+      ? `Enabled · ${LEVEL_INFO[verificationLevel].title}`
+      : "Enabled · Not configured"
+    : "Disabled";
   const verified = corporates.filter((c) => c.verificationStatus === "Verified").length;
   const notVerified = corporates.filter((c) => c.verificationStatus === "Not Verified").length;
   const activeConnections = connections.filter((c) => c.status === "Active").length;
@@ -144,7 +153,7 @@ function Dashboard() {
               )
             }
             label="Verification"
-            value={verificationEnabled ? "Enabled" : "Disabled"}
+            value={verificationSummary}
           />
         </div>
       </section>
@@ -206,13 +215,15 @@ function Dashboard() {
                   Verify upcoming corporates
                 </div>
                 <Badge variant={verificationEnabled ? "success" : "muted"}>
-                  {verificationEnabled ? "Enabled" : "Disabled"}
+                  {verificationSummary}
                 </Badge>
               </div>
               <p className="mt-2 text-sm leading-6 text-muted-foreground">
-                {verificationEnabled
-                  ? "Every new corporate goes through verification before its record is created."
-                  : "New corporates are created immediately, without running verification."}
+                {!verificationEnabled
+                  ? "New corporates are created immediately, without running verification."
+                  : configured
+                    ? `Every new corporate and connection is verified against ${LEVEL_INFO[verificationLevel].title} · ${verificationSources.join(" + ")} before its record is created.`
+                    : "Verification is enabled but not fully configured yet — finish choosing a level and sources above."}
               </p>
             </div>
           </div>

@@ -4,7 +4,6 @@ import { AppShell, Badge } from "@/components/AppShell";
 import {
   CheckResultsList,
   LevelBadge,
-  LevelSourceStep,
   levelSourcesValid,
   PrototypeScenarioPicker,
   SourceEvidenceCards,
@@ -13,14 +12,8 @@ import {
 } from "@/components/VerificationWidgets";
 import { useApp } from "@/lib/store";
 import { runVerification } from "@/lib/verification-engine";
-import type {
-  PrototypeScenario,
-  SourceExecution,
-  VerificationLevel,
-  VerificationRun,
-  VerificationSource,
-} from "@/lib/types";
-import { ShieldCheck, ShieldOff, Info, Loader2 } from "lucide-react";
+import type { PrototypeScenario, SourceExecution, VerificationRun } from "@/lib/types";
+import { ShieldCheck, ShieldOff, Info, Loader2, AlertTriangle } from "lucide-react";
 
 export const Route = createFileRoute("/corporates/$id/verify")({
   component: VerifyExisting,
@@ -31,11 +24,15 @@ function VerifyExisting() {
   const navigate = useNavigate();
   const corporate = useApp((s) => s.corporates.find((c) => c.id === id));
   const verificationEnabled = useApp((s) => s.verificationEnabled);
+  const verificationLevel = useApp((s) => s.verificationLevel);
+  const verificationSources = useApp((s) => s.verificationSources);
+  const checkOverrides = useApp((s) => s.checkOverrides);
   const updateCorporate = useApp((s) => s.updateCorporate);
   const addRun = useApp((s) => s.addRun);
 
-  const [level, setLevel] = useState<VerificationLevel | null>(null);
-  const [sources, setSources] = useState<VerificationSource[]>([]);
+  const configured = levelSourcesValid(verificationLevel, verificationSources);
+  const level = configured ? verificationLevel : null;
+  const sources = configured ? verificationSources : [];
   const [pan, setPan] = useState("");
   const [cin, setCin] = useState("");
   const [gst, setGst] = useState("");
@@ -94,6 +91,7 @@ function VerifyExisting() {
         udyamNumber: udyam,
       },
       scenario,
+      checkOverrides,
       onProgress: (execs) => setExecutions(execs),
     });
     setResult(r);
@@ -170,16 +168,26 @@ function VerifyExisting() {
           </div>
         )}
 
-        {canVerify && (
-          <Section title="Choose Verification Level">
-            <LevelSourceStep
-              level={level}
-              sources={sources}
-              onLevelChange={setLevel}
-              onSourcesChange={setSources}
-            />
-            {errors.level && <div className="text-xs text-destructive mt-2">{errors.level}</div>}
-          </Section>
+        {canVerify && !configured && (
+          <div className="rounded-xl border bg-card p-6 flex items-start gap-3">
+            <div className="h-10 w-10 rounded-full bg-warning-soft flex items-center justify-center shrink-0">
+              <AlertTriangle className="h-5 w-5 text-[oklch(0.53_0.15_74)]" />
+            </div>
+            <div className="flex-1">
+              <div className="font-semibold">Verification not yet configured</div>
+              <p className="text-sm text-muted-foreground mt-1">
+                The active level and sources in{" "}
+                <Link
+                  to="/settings/verification-flows"
+                  className="text-primary font-medium hover:underline"
+                >
+                  Settings
+                </Link>{" "}
+                don't satisfy that level's source-count rule yet. Finish configuring it there before
+                re-verifying this corporate.
+              </p>
+            </div>
+          </div>
         )}
 
         {canVerify && level && levelSourcesValid(level, sources) && (

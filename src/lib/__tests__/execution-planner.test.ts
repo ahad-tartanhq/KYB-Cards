@@ -1,10 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
   allNonEmptySourceCombinations,
+  filterEnabledChecks,
   generateChecksForSources,
   hasDirectLinkage,
   intersectCapabilities,
+  isCheckEnabled,
   planApiExecutions,
+  wouldDisableLastCheck,
 } from "../execution-planner";
 
 describe("source-capability intersection", () => {
@@ -74,5 +77,46 @@ describe("generateChecksForSources level constraints", () => {
   });
   it("rejects Custom with zero or more than five sources", () => {
     expect(() => generateChecksForSources("CUSTOM", [])).toThrow();
+  });
+});
+
+describe("isCheckEnabled / filterEnabledChecks (Settings → Verification Checks overrides)", () => {
+  it("treats an absent key as enabled", () => {
+    expect(isCheckEnabled({}, "CIN status is valid")).toBe(true);
+  });
+
+  it("treats an explicit true as enabled and false as disabled", () => {
+    expect(isCheckEnabled({ "CIN status is valid": true }, "CIN status is valid")).toBe(true);
+    expect(isCheckEnabled({ "CIN status is valid": false }, "CIN status is valid")).toBe(false);
+  });
+
+  it("filterEnabledChecks drops only the explicitly-disabled labels", () => {
+    const checks = generateChecksForSources("BASIC", ["CIN"]);
+    const disabledLabel = checks[0].label;
+    const filtered = filterEnabledChecks(checks, { [disabledLabel]: false });
+    expect(filtered.length).toBe(checks.length - 1);
+    expect(filtered.some((c) => c.label === disabledLabel)).toBe(false);
+  });
+
+  it("filterEnabledChecks is a no-op with no overrides", () => {
+    const checks = generateChecksForSources("CUSTOM", ["CIN", "GST", "EPFO"]);
+    expect(filterEnabledChecks(checks, {})).toHaveLength(checks.length);
+  });
+});
+
+describe("wouldDisableLastCheck (Settings 'at least one check enabled' guard)", () => {
+  it("is true when only one check remains enabled and it's the one being targeted", () => {
+    const checks = [{ label: "a" }, { label: "b" }];
+    expect(wouldDisableLastCheck(checks, { a: false }, "b")).toBe(true);
+  });
+
+  it("is false when more than one check is still enabled", () => {
+    const checks = [{ label: "a" }, { label: "b" }, { label: "c" }];
+    expect(wouldDisableLastCheck(checks, {}, "b")).toBe(false);
+  });
+
+  it("is false when the last remaining enabled check is a different label", () => {
+    const checks = [{ label: "a" }, { label: "b" }];
+    expect(wouldDisableLastCheck(checks, { a: false }, "a")).toBe(false);
   });
 });

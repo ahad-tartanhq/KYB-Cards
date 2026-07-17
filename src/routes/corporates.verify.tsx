@@ -15,6 +15,7 @@ function VerifyPage() {
   const navigate = useNavigate();
   const draft = useApp((s) => s.draft);
   const setCurrentRun = useApp((s) => s.setCurrentRun);
+  const checkOverrides = useApp((s) => s.checkOverrides);
 
   const level = draft?.level;
   const sources = draft?.sources;
@@ -41,6 +42,7 @@ function VerifyPage() {
         udyamNumber: draft.udyam,
       },
       scenario: draft.scenario || "pass",
+      checkOverrides,
       onProgress: (execs) => setExecutions(execs),
     }).then((run) => {
       setCurrentRun(run);

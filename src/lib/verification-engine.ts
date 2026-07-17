@@ -36,7 +36,7 @@ import { compareEntityTypes } from "./comparisons/entity-type";
 import { compareActivities } from "./comparisons/activity";
 import { compareChronology, compareExactDates } from "./comparisons/date";
 import { computeVerdict, DEFAULT_THRESHOLD, DEFAULT_VERDICT_MODEL } from "./decisioning";
-import { generateChecksForSources } from "./execution-planner";
+import { filterEnabledChecks, generateChecksForSources } from "./execution-planner";
 
 export interface VerificationEngineInputs {
   companyName: string;
@@ -83,6 +83,13 @@ export interface RunVerificationParams {
   /** Internal-only overrides for tests; production callers never set these — sane defaults are used. */
   threshold?: number;
   verdictModel?: VerdictModel;
+  /** Settings → per-check enable/disable overrides (see store.ts). Checks whose
+   * label is explicitly disabled are filtered out before execution/evaluation —
+   * they never appear in the run's results and can never affect the verdict.
+   * Every check that survives the filter is treated as mandatory: the run is
+   * only VERIFIED if every enabled check passes. Defaults to "everything
+   * enabled" when omitted. */
+  checkOverrides?: Record<string, boolean>;
   inputs: VerificationEngineInputs;
   scenario: PrototypeScenario;
   onProgress?: (executions: SourceExecution[]) => void;
@@ -101,10 +108,14 @@ export async function runVerification(params: RunVerificationParams): Promise<Ve
     sourceConfig = {},
     threshold = DEFAULT_THRESHOLD,
     verdictModel = DEFAULT_VERDICT_MODEL,
+    checkOverrides = {},
     inputs,
     scenario,
   } = params;
-  const checks = generateChecksForSources(level, sources);
+  // Disabled checks (per Settings → Verification Checks) are dropped before
+  // anything else runs: they must not be executed, evaluated, shown in the
+  // result screen, or factored into the verdict in any way.
+  const checks = filterEnabledChecks(generateChecksForSources(level, sources), checkOverrides);
   const executions: SourceExecution[] = [];
   const evidenceMap: Partial<Record<VerificationSource, CanonicalEvidence>> = {};
   let panDiscovery: PanDiscovery | undefined;
@@ -308,12 +319,22 @@ export async function runVerification(params: RunVerificationParams): Promise<Ve
     .filter((c) => c.enabled)
     .map((def) => evaluateCheck(def, { inputs, evidenceMap, panDiscovery, executions }));
 
-  const { verdict, score } = computeVerdict({
+  const { verdict: baseVerdict, score } = computeVerdict({
     checkResults,
     sourceExecutions: executions,
     threshold,
     verdictModel,
   });
+
+  // Every check that made it past the checkOverrides filter above is
+  // mandatory in this model — there is no "enabled but optional" state. The
+  // internal score/threshold machinery above is left in place (never shown to
+  // the user), but the observable verdict reduces to: VERIFIED iff every
+  // enabled check passed, layered on top of whatever source-failure/PENDING
+  // handling computeVerdict already applies.
+  const anyEnabledCheckFailed = checkResults.some((r) => r.status === "FAIL");
+  const verdict =
+    baseVerdict === "VERIFIED" && anyEnabledCheckFailed ? "NOT_VERIFIED" : baseVerdict;
 
   const anyFailed = executions.some((e) => e.status === "failed" || e.status === "no_record_found");
   const allPassed = executions.every((e) => e.status === "passed");

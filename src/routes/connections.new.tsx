@@ -3,7 +3,7 @@ import { useState } from "react";
 import { AppShell, Badge } from "@/components/AppShell";
 import {
   CheckResultsList,
-  LevelSourceStep,
+  LevelBadge,
   levelSourcesValid,
   PrototypeScenarioPicker,
   SourceEvidenceCards,
@@ -16,13 +16,11 @@ import {
   type ConnectionStatus,
   type Corporate,
   type PrototypeScenario,
-  type VerificationLevel,
-  type VerificationSource,
   type Vertical,
 } from "@/lib/types";
 import { runVerification } from "@/lib/verification-engine";
 import type { VerificationRun } from "@/lib/types";
-import { ShieldCheck, ShieldOff, Loader2 } from "lucide-react";
+import { ShieldCheck, ShieldOff, Loader2, AlertTriangle } from "lucide-react";
 
 export const Route = createFileRoute("/connections/new")({
   component: NewConnection,
@@ -43,8 +41,6 @@ interface FormState {
   sendInvite: boolean;
   verify: boolean;
   vertical?: Vertical;
-  level?: VerificationLevel;
-  sources: VerificationSource[];
   pan?: string;
   cin?: string;
   gst?: string;
@@ -57,9 +53,14 @@ function NewConnection() {
   const navigate = useNavigate();
   const corporates = useApp((s) => s.corporates);
   const verificationEnabled = useApp((s) => s.verificationEnabled);
+  const verificationLevel = useApp((s) => s.verificationLevel);
+  const verificationSources = useApp((s) => s.verificationSources);
+  const checkOverrides = useApp((s) => s.checkOverrides);
   const addCorporate = useApp((s) => s.addCorporate);
   const addConnection = useApp((s) => s.addConnection);
   const addRun = useApp((s) => s.addRun);
+
+  const configured = levelSourcesValid(verificationLevel, verificationSources);
 
   const [form, setForm] = useState<FormState>({
     setupMode: "Self Setup",
@@ -71,7 +72,6 @@ function NewConnection() {
     phone: "",
     sendInvite: false,
     verify: false,
-    sources: [],
     scenario: "pass",
   });
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -85,10 +85,7 @@ function NewConnection() {
   };
 
   const willVerify =
-    form.corporateMode === "new" &&
-    form.verify &&
-    verificationEnabled &&
-    levelSourcesValid(form.level ?? null, form.sources);
+    form.corporateMode === "new" && form.verify && verificationEnabled && configured;
 
   const validate = (requireVerificationFields: boolean) => {
     const e: Record<string, string> = {};
@@ -99,8 +96,6 @@ function NewConnection() {
       if (!form.corporateReferenceId) e.corporateReferenceId = "Corporate Reference ID is required";
       if (form.verify) {
         if (!form.vertical) e.vertical = "Please select a Company Vertical";
-        else if (verificationEnabled && !levelSourcesValid(form.level ?? null, form.sources))
-          e.level = "Select a level and the required number of sources";
       }
     }
     if (
@@ -111,23 +106,24 @@ function NewConnection() {
       if (!form.email) e.email = "Email is required";
     }
     if (requireVerificationFields && willVerify) {
-      if (form.sources.includes("PAN") && !form.pan) e.pan = "PAN is required";
-      if (form.sources.includes("CIN") && !form.cin) e.cin = "CIN is required";
-      if (form.sources.includes("GST") && !form.gst) e.gst = "GSTIN is required";
-      if (form.sources.includes("EPFO") && !form.epfo) e.epfo = "EPFO ID is required";
-      if (form.sources.includes("UDYAM") && !form.udyam) e.udyam = "UDYAM Number is required";
+      if (verificationSources.includes("PAN") && !form.pan) e.pan = "PAN is required";
+      if (verificationSources.includes("CIN") && !form.cin) e.cin = "CIN is required";
+      if (verificationSources.includes("GST") && !form.gst) e.gst = "GSTIN is required";
+      if (verificationSources.includes("EPFO") && !form.epfo) e.epfo = "EPFO ID is required";
+      if (verificationSources.includes("UDYAM") && !form.udyam)
+        e.udyam = "UDYAM Number is required";
     }
     setErrors(e);
     return Object.keys(e).length === 0;
   };
 
   const runVerificationNow = async () => {
-    if (!validate(true) || !willVerify || !form.level) return;
+    if (!validate(true) || !willVerify) return;
     setVerifyStatus("running");
     setVerifyRun(null);
     const run = await runVerification({
-      level: form.level,
-      sources: form.sources,
+      level: verificationLevel,
+      sources: verificationSources,
       inputs: {
         companyName: form.corporateName,
         pan: form.pan,
@@ -137,6 +133,7 @@ function NewConnection() {
         udyamNumber: form.udyam,
       },
       scenario: form.scenario,
+      checkOverrides,
     });
     setVerifyRun(run);
     setVerifyStatus("done");
@@ -164,8 +161,8 @@ function NewConnection() {
         contactEmail: form.email || undefined,
         createdAt: new Date().toISOString(),
         vertical: form.verify ? form.vertical : undefined,
-        level: willVerify ? form.level : undefined,
-        sources: willVerify ? form.sources : undefined,
+        level: willVerify ? verificationLevel : undefined,
+        sources: willVerify ? verificationSources : undefined,
         verificationStatus: !form.verify
           ? "Verification Not Required"
           : verifyRun
@@ -380,108 +377,115 @@ function NewConnection() {
                     </div>
                   )}
 
-                  {form.vertical && verificationEnabled && (
+                  {form.vertical && verificationEnabled && !configured && (
+                    <div className="rounded-lg border bg-warning-soft/40 border-[oklch(0.85_0.12_75)]/50 p-3 flex items-start gap-2.5">
+                      <AlertTriangle className="h-4 w-4 text-[oklch(0.53_0.15_74)] shrink-0 mt-0.5" />
+                      <div className="text-xs text-muted-foreground">
+                        Verification is turned on, but the active level and sources in{" "}
+                        <Link
+                          to="/settings/verification-flows"
+                          className="text-primary font-medium hover:underline"
+                        >
+                          Settings
+                        </Link>{" "}
+                        aren't fully configured yet. Finish configuring it there, or this corporate
+                        will be created without verification.
+                      </div>
+                    </div>
+                  )}
+
+                  {form.vertical && verificationEnabled && configured && (
                     <>
-                      <LevelSourceStep
-                        level={form.level ?? null}
-                        sources={form.sources}
-                        onLevelChange={(l) => update("level", l)}
-                        onSourcesChange={(s) => update("sources", s)}
+                      <div className="flex items-center gap-2">
+                        <span className="text-sm font-medium">Active configuration:</span>
+                        <LevelBadge level={verificationLevel} />
+                        <span className="text-sm text-muted-foreground">
+                          {verificationSources.join(" + ")}
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                        {verificationSources.includes("PAN") && (
+                          <Field label="PAN" required error={errors.pan}>
+                            <Input
+                              value={form.pan || ""}
+                              onChange={(v) => update("pan", v.toUpperCase())}
+                              placeholder="AABCU9603R"
+                            />
+                          </Field>
+                        )}
+                        {verificationSources.includes("CIN") && (
+                          <Field label="CIN" required error={errors.cin}>
+                            <Input
+                              value={form.cin || ""}
+                              onChange={(v) => update("cin", v.toUpperCase())}
+                              placeholder="U72900KA2018PTC112233"
+                            />
+                          </Field>
+                        )}
+                        {verificationSources.includes("GST") && (
+                          <Field label="GSTIN" required error={errors.gst}>
+                            <Input
+                              value={form.gst || ""}
+                              onChange={(v) => update("gst", v.toUpperCase())}
+                              placeholder="29AABCU9603R1Z2"
+                            />
+                          </Field>
+                        )}
+                        {verificationSources.includes("EPFO") && (
+                          <Field label="EPFO Establishment ID" required error={errors.epfo}>
+                            <Input
+                              value={form.epfo || ""}
+                              onChange={(v) => update("epfo", v.toUpperCase())}
+                              placeholder="KDMAL1234567000"
+                            />
+                          </Field>
+                        )}
+                        {verificationSources.includes("UDYAM") && (
+                          <Field label="UDYAM Number" required error={errors.udyam}>
+                            <Input
+                              value={form.udyam || ""}
+                              onChange={(v) => update("udyam", v.toUpperCase())}
+                              placeholder="UDYAM-KA-03-0012345"
+                            />
+                          </Field>
+                        )}
+                      </div>
+
+                      <PrototypeScenarioPicker
+                        value={form.scenario}
+                        onChange={(v) => update("scenario", v)}
                       />
-                      {errors.level && (
-                        <div className="text-xs text-destructive">{errors.level}</div>
+
+                      {verifyStatus !== "done" && (
+                        <div className="flex items-center gap-3">
+                          <button
+                            onClick={runVerificationNow}
+                            disabled={verifyStatus === "running"}
+                            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border text-sm font-medium hover:bg-muted disabled:opacity-60"
+                          >
+                            {verifyStatus === "running" && (
+                              <Loader2 className="h-4 w-4 animate-spin" />
+                            )}
+                            {verifyStatus === "running" ? "Running…" : "Run Verification"}
+                          </button>
+                        </div>
+                      )}
+                      {verifyStatus === "done" && verifyRun && (
+                        <div className="space-y-4">
+                          <VerdictBanner verdict={verifyRun.verdict} />
+                          <div className="rounded-xl border bg-card p-4">
+                            <h4 className="font-semibold mb-3 text-sm">Match / Mismatch Checks</h4>
+                            <CheckResultsList results={verifyRun.checkResults} />
+                          </div>
+                          <div className="rounded-xl border bg-card p-4">
+                            <h4 className="font-semibold mb-3 text-sm">Retrieved Details</h4>
+                            <SourceEvidenceCards executions={verifyRun.sourceExecutions} />
+                          </div>
+                        </div>
                       )}
                     </>
                   )}
-
-                  {form.vertical &&
-                    verificationEnabled &&
-                    levelSourcesValid(form.level ?? null, form.sources) && (
-                      <>
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-                          {form.sources.includes("PAN") && (
-                            <Field label="PAN" required error={errors.pan}>
-                              <Input
-                                value={form.pan || ""}
-                                onChange={(v) => update("pan", v.toUpperCase())}
-                                placeholder="AABCU9603R"
-                              />
-                            </Field>
-                          )}
-                          {form.sources.includes("CIN") && (
-                            <Field label="CIN" required error={errors.cin}>
-                              <Input
-                                value={form.cin || ""}
-                                onChange={(v) => update("cin", v.toUpperCase())}
-                                placeholder="U72900KA2018PTC112233"
-                              />
-                            </Field>
-                          )}
-                          {form.sources.includes("GST") && (
-                            <Field label="GSTIN" required error={errors.gst}>
-                              <Input
-                                value={form.gst || ""}
-                                onChange={(v) => update("gst", v.toUpperCase())}
-                                placeholder="29AABCU9603R1Z2"
-                              />
-                            </Field>
-                          )}
-                          {form.sources.includes("EPFO") && (
-                            <Field label="EPFO Establishment ID" required error={errors.epfo}>
-                              <Input
-                                value={form.epfo || ""}
-                                onChange={(v) => update("epfo", v.toUpperCase())}
-                                placeholder="KDMAL1234567000"
-                              />
-                            </Field>
-                          )}
-                          {form.sources.includes("UDYAM") && (
-                            <Field label="UDYAM Number" required error={errors.udyam}>
-                              <Input
-                                value={form.udyam || ""}
-                                onChange={(v) => update("udyam", v.toUpperCase())}
-                                placeholder="UDYAM-KA-03-0012345"
-                              />
-                            </Field>
-                          )}
-                        </div>
-
-                        <PrototypeScenarioPicker
-                          value={form.scenario}
-                          onChange={(v) => update("scenario", v)}
-                        />
-
-                        {verifyStatus !== "done" && (
-                          <div className="flex items-center gap-3">
-                            <button
-                              onClick={runVerificationNow}
-                              disabled={verifyStatus === "running"}
-                              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border text-sm font-medium hover:bg-muted disabled:opacity-60"
-                            >
-                              {verifyStatus === "running" && (
-                                <Loader2 className="h-4 w-4 animate-spin" />
-                              )}
-                              {verifyStatus === "running" ? "Running…" : "Run Verification"}
-                            </button>
-                          </div>
-                        )}
-                        {verifyStatus === "done" && verifyRun && (
-                          <div className="space-y-4">
-                            <VerdictBanner verdict={verifyRun.verdict} />
-                            <div className="rounded-xl border bg-card p-4">
-                              <h4 className="font-semibold mb-3 text-sm">
-                                Match / Mismatch Checks
-                              </h4>
-                              <CheckResultsList results={verifyRun.checkResults} />
-                            </div>
-                            <div className="rounded-xl border bg-card p-4">
-                              <h4 className="font-semibold mb-3 text-sm">Retrieved Details</h4>
-                              <SourceEvidenceCards executions={verifyRun.sourceExecutions} />
-                            </div>
-                          </div>
-                        )}
-                      </>
-                    )}
                 </>
               )}
             </div>

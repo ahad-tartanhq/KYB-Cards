@@ -1,15 +1,10 @@
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import { AppShell } from "@/components/AppShell";
-import { LevelSourceStep, levelSourcesValid } from "@/components/VerificationWidgets";
+import { LevelBadge, levelSourcesValid } from "@/components/VerificationWidgets";
 import { useApp } from "@/lib/store";
-import {
-  VERTICALS,
-  type Vertical,
-  type VerificationLevel,
-  type VerificationSource,
-} from "@/lib/types";
-import { ShieldOff, CheckCircle2 } from "lucide-react";
+import { VERTICALS, type Vertical } from "@/lib/types";
+import { ShieldOff, CheckCircle2, AlertTriangle } from "lucide-react";
 
 export const Route = createFileRoute("/corporates/new")({
   component: AddCorporate,
@@ -40,14 +35,16 @@ const EMPTY_STEP1: Step1Form = {
 function AddCorporate() {
   const navigate = useNavigate();
   const verificationEnabled = useApp((s) => s.verificationEnabled);
+  const verificationLevel = useApp((s) => s.verificationLevel);
+  const verificationSources = useApp((s) => s.verificationSources);
   const setDraft = useApp((s) => s.setDraft);
   const addCorporate = useApp((s) => s.addCorporate);
 
   const [step, setStep] = useState<1 | 2>(1);
   const [form, setForm] = useState<Step1Form>(EMPTY_STEP1);
   const [errors, setErrors] = useState<Record<string, string>>({});
-  const [level, setLevel] = useState<VerificationLevel | null>(null);
-  const [sources, setSources] = useState<VerificationSource[]>([]);
+
+  const configured = levelSourcesValid(verificationLevel, verificationSources);
 
   const update = <K extends keyof Step1Form>(k: K, v: Step1Form[K]) =>
     setForm((f) => ({ ...f, [k]: v }));
@@ -80,7 +77,7 @@ function AddCorporate() {
   };
 
   const continueToVerification = () => {
-    if (!levelSourcesValid(level, sources)) return;
+    if (!configured) return;
     setDraft({
       companyName: form.companyName,
       corporateReferenceId: form.corporateReferenceId,
@@ -91,8 +88,8 @@ function AddCorporate() {
       address: form.address || undefined,
       verify: true,
       vertical: form.vertical || undefined,
-      level: level!,
-      sources,
+      level: verificationLevel,
+      sources: verificationSources,
       scenario: "pass",
     });
     navigate({ to: "/corporates/verify-details" });
@@ -225,18 +222,26 @@ function AddCorporate() {
           </>
         )}
 
-        {step === 2 && verificationEnabled && (
+        {step === 2 && verificationEnabled && configured && (
           <>
-            <Section
-              title="Choose Verification Level"
-              subtitle="Pick a level, then select the sources to verify against."
-            >
-              <LevelSourceStep
-                level={level}
-                sources={sources}
-                onLevelChange={setLevel}
-                onSourcesChange={setSources}
-              />
+            <Section title="Verification">
+              <div className="flex items-center gap-2 mb-2">
+                <span className="text-sm font-medium">Active configuration:</span>
+                <LevelBadge level={verificationLevel} />
+                <span className="text-sm text-muted-foreground">
+                  {verificationSources.join(" + ")}
+                </span>
+              </div>
+              <p className="text-xs text-muted-foreground">
+                This level and these sources are configured workspace-wide in{" "}
+                <Link
+                  to="/settings/verification-flows"
+                  className="text-primary font-medium hover:underline"
+                >
+                  Settings
+                </Link>
+                . You'll enter the identifier values for these sources next.
+              </p>
             </Section>
 
             <div className="flex items-center justify-between pt-2">
@@ -248,10 +253,47 @@ function AddCorporate() {
               </button>
               <button
                 onClick={continueToVerification}
-                disabled={!levelSourcesValid(level, sources)}
-                className="inline-flex items-center gap-2 px-6 py-2.5 rounded-lg bg-primary text-primary-foreground text-sm font-semibold hover:opacity-90 disabled:opacity-50"
+                className="inline-flex items-center gap-2 px-6 py-2.5 rounded-lg bg-primary text-primary-foreground text-sm font-semibold hover:opacity-90"
               >
                 <CheckCircle2 className="h-4 w-4" /> Continue to Verification
+              </button>
+            </div>
+          </>
+        )}
+
+        {step === 2 && verificationEnabled && !configured && (
+          <>
+            <div className="rounded-xl border bg-card p-6 flex items-start gap-3">
+              <div className="h-10 w-10 rounded-full bg-warning-soft flex items-center justify-center shrink-0">
+                <AlertTriangle className="h-5 w-5 text-[oklch(0.53_0.15_74)]" />
+              </div>
+              <div className="flex-1">
+                <div className="font-semibold">Verification not yet configured</div>
+                <p className="text-sm text-muted-foreground mt-1">
+                  Verification is turned on workspace-wide, but the active level and sources in{" "}
+                  <Link
+                    to="/settings/verification-flows"
+                    className="text-primary font-medium hover:underline"
+                  >
+                    Settings
+                  </Link>{" "}
+                  don't satisfy that level's source-count rule yet. Finish configuring it there, or
+                  create this corporate now without verification.
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center justify-between pt-2">
+              <button
+                onClick={() => setStep(1)}
+                className="px-5 py-2.5 rounded-lg border text-sm font-medium hover:bg-muted"
+              >
+                Back
+              </button>
+              <button
+                onClick={createWithoutVerification}
+                className="px-6 py-2.5 rounded-lg border text-sm font-medium hover:bg-muted"
+              >
+                Create Without Verification
               </button>
             </div>
           </>

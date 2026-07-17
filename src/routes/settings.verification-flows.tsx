@@ -3,11 +3,11 @@ import { useMemo } from "react";
 import { AppShell } from "@/components/AppShell";
 import { useApp } from "@/lib/store";
 import {
-  allNonEmptySourceCombinations,
   generateChecksForSources,
-  planApiExecutions,
+  wouldDisableLastCheck,
+  isCheckEnabled,
 } from "@/lib/execution-planner";
-import { API_NAMES, type VerificationSource } from "@/lib/types";
+import { LevelSourceStep, levelSourcesValid } from "@/components/VerificationWidgets";
 import { ShieldCheck, ShieldOff, RotateCcw } from "lucide-react";
 
 export const Route = createFileRoute("/settings/verification-flows")({
@@ -15,57 +15,36 @@ export const Route = createFileRoute("/settings/verification-flows")({
 });
 
 const ENABLED_COPY =
-  "Every new corporate is routed through Basic, Extra or Build Custom verification — whichever level and sources you pick during creation — before the corporate record is created.";
+  "Every new corporate and connection is routed through the level and sources configured below before the record is created.";
 const DISABLED_COPY =
   'New corporates are created immediately with status "Verification Not Required". No checks are run.';
-
-interface ReferenceRow {
-  sources: VerificationSource[];
-  apisExecuted: string;
-  checksPerformed: string;
-}
-
-/** Builds the plain-language reference table straight from the execution
- * planner, for every one of the 31 non-empty source combinations, so it can
- * never drift from the app's actual behaviour. Sorted by source count, then
- * alphabetically by source name within each count. */
-function buildReferenceRows(): ReferenceRow[] {
-  const combos = allNonEmptySourceCombinations()
-    .map((combo) => [...combo].sort((a, b) => a.localeCompare(b)))
-    .sort((a, b) => {
-      if (a.length !== b.length) return a.length - b.length;
-      return a.join(",").localeCompare(b.join(","));
-    });
-
-  return combos.map((sources) => {
-    const plan = planApiExecutions(sources);
-    const apisExecuted = plan
-      .map((call) => `${call.source} → ${API_NAMES[call.apiType]}`)
-      .join(", ");
-
-    const checks = generateChecksForSources("CUSTOM", sources);
-    // Only the checks that are actually meaningful to a reader: dedupe by label.
-    const seen = new Set<string>();
-    const checksPerformed = checks
-      .map((c) => c.label)
-      .filter((l) => (seen.has(l) ? false : (seen.add(l), true)))
-      .join(", ");
-
-    return { sources, apisExecuted, checksPerformed };
-  });
-}
 
 function VerificationSettingsPage() {
   const verificationEnabled = useApp((s) => s.verificationEnabled);
   const setVerificationEnabled = useApp((s) => s.setVerificationEnabled);
+  const verificationLevel = useApp((s) => s.verificationLevel);
+  const setVerificationLevel = useApp((s) => s.setVerificationLevel);
+  const verificationSources = useApp((s) => s.verificationSources);
+  const setVerificationSources = useApp((s) => s.setVerificationSources);
+  const checkOverrides = useApp((s) => s.checkOverrides);
+  const setCheckEnabled = useApp((s) => s.setCheckEnabled);
   const resetPrototypeData = useApp((s) => s.resetPrototypeData);
 
-  const referenceRows = useMemo(() => buildReferenceRows(), []);
+  const isConfigured = levelSourcesValid(verificationLevel, verificationSources);
+
+  // Recomputed on every level/source change so the list below never shows a
+  // stale check set for the previously-selected combo.
+  const checks = useMemo(() => {
+    if (!isConfigured) return [];
+    const generated = generateChecksForSources(verificationLevel, verificationSources);
+    const seen = new Set<string>();
+    return generated.filter((c) => (seen.has(c.label) ? false : (seen.add(c.label), true)));
+  }, [verificationLevel, verificationSources, isConfigured]);
 
   return (
     <AppShell
       title="Verification Settings"
-      subtitle="Control whether new corporates are verified, and see exactly what each identifier combination checks"
+      subtitle="Control whether new corporates are verified, and which data points are checked"
       right={
         <button
           onClick={resetPrototypeData}
@@ -98,35 +77,99 @@ function VerificationSettingsPage() {
         <Toggle checked={verificationEnabled} onChange={setVerificationEnabled} />
       </div>
 
-      <div className="mt-8 max-w-5xl">
-        <h3 className="font-semibold">Verification reference</h3>
-        <p className="text-sm text-muted-foreground mt-1 mb-4">
-          What gets checked for every identifier combination a corporate can be verified against.
-          This is generated directly from the verification engine, so it always matches actual
-          behaviour.
+      <div className="mt-8 max-w-3xl rounded-xl border bg-card p-6">
+        <h3 className="font-semibold">Verification level &amp; sources</h3>
+        <p className="text-sm text-muted-foreground mt-1 mb-5">
+          This is the single, workspace-wide configuration used for every corporate creation,
+          connection creation and re-verification. Company Vertical stays a descriptive field only —
+          it has no effect on which sources are checked.
         </p>
-        <div className="rounded-xl border bg-card overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="border-b bg-muted/40 text-left text-xs uppercase tracking-wide text-muted-foreground">
-                <th className="px-4 py-3 font-medium whitespace-nowrap">Sources</th>
-                <th className="px-4 py-3 font-medium">APIs Executed</th>
-                <th className="px-4 py-3 font-medium">Checks Performed</th>
-              </tr>
-            </thead>
-            <tbody>
-              {referenceRows.map((row) => (
-                <tr key={row.sources.join("-")} className="border-b last:border-0 align-top">
-                  <td className="px-4 py-3 font-medium whitespace-nowrap">
-                    {row.sources.join(" + ")}
-                  </td>
-                  <td className="px-4 py-3 text-muted-foreground">{row.apisExecuted}</td>
-                  <td className="px-4 py-3 text-muted-foreground">{row.checksPerformed}</td>
+        {!verificationEnabled ? (
+          <div className="rounded-lg border bg-muted/40 p-4 text-sm text-muted-foreground">
+            Turn on verification above to configure a level and sources.
+          </div>
+        ) : (
+          <>
+            <LevelSourceStep
+              level={verificationLevel}
+              sources={verificationSources}
+              onLevelChange={setVerificationLevel}
+              onSourcesChange={setVerificationSources}
+            />
+            {!isConfigured && (
+              <div className="mt-4 rounded-lg border bg-warning-soft/40 border-[oklch(0.85_0.12_75)]/50 p-3 text-xs text-muted-foreground">
+                Select{" "}
+                {verificationLevel === "BASIC"
+                  ? "exactly 1 source"
+                  : verificationLevel === "EXTRA"
+                    ? "exactly 2 sources"
+                    : "1 to 5 sources"}{" "}
+                to finish configuring verification.
+              </div>
+            )}
+          </>
+        )}
+      </div>
+
+      <div className="mt-8 max-w-3xl rounded-xl border bg-card p-6">
+        <h3 className="font-semibold">Verification checks</h3>
+        <p className="text-sm text-muted-foreground mt-1 mb-5">
+          The data points HyperVerify can check for the level and sources configured above. Every
+          check left on is mandatory — a corporate is Verified only when all enabled checks pass.
+          Turning a check off excludes it entirely: it won't run, won't appear on the result screen,
+          and can never block a Verified outcome.
+        </p>
+        {!verificationEnabled ? (
+          <div className="rounded-lg border bg-muted/40 p-4 text-sm text-muted-foreground">
+            Turn on verification above to configure checks.
+          </div>
+        ) : !isConfigured ? (
+          <div className="rounded-lg border bg-muted/40 p-4 text-sm text-muted-foreground">
+            Finish selecting a valid level and sources above to see the checks available for that
+            combination.
+          </div>
+        ) : (
+          <div className="rounded-xl border overflow-hidden">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b bg-muted/40 text-left text-xs uppercase tracking-wide text-muted-foreground">
+                  <th className="px-4 py-3 font-medium">Check</th>
+                  <th className="px-4 py-3 font-medium w-20 text-right">Enabled</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody>
+                {checks.map((c) => {
+                  const enabled = isCheckEnabled(checkOverrides, c.label);
+                  const isLastEnabled =
+                    enabled && wouldDisableLastCheck(checks, checkOverrides, c.label);
+                  return (
+                    <tr key={c.label} className="border-b last:border-0">
+                      <td className="px-4 py-3">{c.label}</td>
+                      <td className="px-4 py-3 text-right">
+                        <div
+                          className={isLastEnabled ? "inline-block opacity-50" : "inline-block"}
+                          title={
+                            isLastEnabled
+                              ? "At least one check must stay enabled for this combination."
+                              : undefined
+                          }
+                        >
+                          <Toggle
+                            checked={enabled}
+                            onChange={(v) => {
+                              if (!v && isLastEnabled) return;
+                              setCheckEnabled(c.label, v);
+                            }}
+                          />
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
     </AppShell>
   );

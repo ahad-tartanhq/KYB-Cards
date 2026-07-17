@@ -1,6 +1,14 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
-import type { Connection, Corporate, CorporateInput, VerificationRun } from "./types";
+import type {
+  Connection,
+  Corporate,
+  CorporateInput,
+  VerificationLevel,
+  VerificationRun,
+  VerificationSource,
+} from "./types";
+import { sourceSelectionValid } from "./execution-planner";
 
 const DEMO_CORPORATES: Corporate[] = [
   {
@@ -132,8 +140,24 @@ interface AppState {
   currentRun: VerificationRun | null;
   /** Global Settings → "Verify upcoming corporates" toggle. Defaults to enabled. */
   verificationEnabled: boolean;
+  /** Global Settings → verification level. Applies to every corporate/connection
+   * creation and re-verification going forward — no longer chosen per-run. */
+  verificationLevel: VerificationLevel;
+  /** Global Settings → sources for the active level. Must satisfy the level's
+   * cardinality rule (exactly 1 for Basic, exactly 2 for Extra, 1-5 for Custom). */
+  verificationSources: VerificationSource[];
+  /** Global Settings → per-check enable/disable overrides, keyed by the check's
+   * plain-language label (stable/deterministic per level+sources combo — see
+   * execution-planner.ts). Absence of a key means "enabled" so existing
+   * behavior is unchanged until an admin explicitly disables something. Every
+   * check that survives this filter is mandatory for the verdict (see
+   * verification-engine.ts / decisioning.ts). */
+  checkOverrides: Record<string, boolean>;
 
   setVerificationEnabled: (enabled: boolean) => void;
+  setVerificationLevel: (level: VerificationLevel) => void;
+  setVerificationSources: (sources: VerificationSource[]) => void;
+  setCheckEnabled: (label: string, enabled: boolean) => void;
   setDraft: (d: CorporateInput | null) => void;
   setCurrentRun: (r: VerificationRun | null) => void;
   addCorporate: (c: Corporate) => void;
@@ -152,8 +176,24 @@ export const useApp = create<AppState>()(
       draft: null,
       currentRun: null,
       verificationEnabled: true,
+      verificationLevel: "BASIC",
+      verificationSources: ["CIN"],
+      checkOverrides: {},
 
       setVerificationEnabled: (enabled) => set({ verificationEnabled: enabled }),
+      setVerificationLevel: (level) =>
+        set((s) => ({
+          verificationLevel: level,
+          // If the currently-selected sources no longer satisfy the new
+          // level's cardinality rule, reset them rather than leaving the UI
+          // in an invalid state.
+          verificationSources: sourceSelectionValid(level, s.verificationSources)
+            ? s.verificationSources
+            : [],
+        })),
+      setVerificationSources: (sources) => set({ verificationSources: sources }),
+      setCheckEnabled: (label, enabled) =>
+        set((s) => ({ checkOverrides: { ...s.checkOverrides, [label]: enabled } })),
       setDraft: (draft) => set({ draft }),
       setCurrentRun: (currentRun) => set({ currentRun }),
       addCorporate: (c) => set((s) => ({ corporates: [c, ...s.corporates] })),
@@ -171,8 +211,11 @@ export const useApp = create<AppState>()(
           draft: null,
           currentRun: null,
           verificationEnabled: true,
+          verificationLevel: "BASIC",
+          verificationSources: ["CIN"],
+          checkOverrides: {},
         }),
     }),
-    { name: "hypersync-verification-v7" },
+    { name: "hypersync-verification-v9" },
   ),
 );
