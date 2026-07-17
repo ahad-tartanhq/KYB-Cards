@@ -16,11 +16,12 @@ import {
   type ConnectionStatus,
   type Corporate,
   type PrototypeScenario,
+  type VerificationStatus,
   type Vertical,
 } from "@/lib/types";
 import { runVerification } from "@/lib/verification-engine";
 import type { VerificationRun } from "@/lib/types";
-import { ShieldCheck, ShieldOff, Loader2, AlertTriangle } from "lucide-react";
+import { Loader2, AlertTriangle } from "lucide-react";
 
 export const Route = createFileRoute("/connections/new")({
   component: NewConnection,
@@ -39,7 +40,6 @@ interface FormState {
   email: string;
   phone: string;
   sendInvite: boolean;
-  verify: boolean;
   vertical?: Vertical;
   pan?: string;
   cin?: string;
@@ -71,7 +71,6 @@ function NewConnection() {
     email: "",
     phone: "",
     sendInvite: false,
-    verify: false,
     scenario: "pass",
   });
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -84,8 +83,14 @@ function NewConnection() {
     setVerifyRun(null);
   };
 
+  // Only "Self Setup" ever collects identifiers/runs verification inline here —
+  // an invited corporate provides those themselves later, through their own
+  // invite flow (out of scope for this screen).
   const willVerify =
-    form.corporateMode === "new" && form.verify && verificationEnabled && configured;
+    form.corporateMode === "new" &&
+    form.setupMode === "Self Setup" &&
+    verificationEnabled &&
+    configured;
 
   const validate = (requireVerificationFields: boolean) => {
     const e: Record<string, string> = {};
@@ -94,7 +99,7 @@ function NewConnection() {
     } else {
       if (!form.corporateName) e.corporateName = "Corporate name is required";
       if (!form.corporateReferenceId) e.corporateReferenceId = "Corporate Reference ID is required";
-      if (form.verify) {
+      if (form.setupMode === "Self Setup") {
         if (!form.vertical) e.vertical = "Please select a Company Vertical";
       }
     }
@@ -153,17 +158,17 @@ function NewConnection() {
       corporateId = crypto.randomUUID();
       corporateName = form.corporateName;
 
-      const corp: Corporate = {
-        id: corporateId,
-        companyName: form.corporateName,
-        corporateReferenceId: form.corporateReferenceId,
-        contactName: form.fullName || undefined,
-        contactEmail: form.email || undefined,
-        createdAt: new Date().toISOString(),
-        vertical: form.verify ? form.vertical : undefined,
-        level: willVerify ? verificationLevel : undefined,
-        sources: willVerify ? verificationSources : undefined,
-        verificationStatus: !form.verify
+      // Invite Corporate: the invited corporate provides identifiers and
+      // completes verification themselves later via their own invite flow
+      // (not built in this prototype) or, once that happens, via the
+      // existing re-verification screen. So this admin-side screen never
+      // runs verification for an invited corporate — it just records
+      // whether verification is globally pending or not required for them.
+      let verificationStatus: VerificationStatus;
+      if (form.setupMode === "Invite Corporate") {
+        verificationStatus = verificationEnabled ? "Not Verified" : "Verification Not Required";
+      } else {
+        verificationStatus = !verificationEnabled
           ? "Verification Not Required"
           : verifyRun
             ? verifyRun.verdict === "VERIFIED"
@@ -171,7 +176,20 @@ function NewConnection() {
               : verifyRun.verdict === "PENDING_REVIEW"
                 ? "Pending Review"
                 : "Not Verified"
-            : "Not Verified",
+            : "Not Verified";
+      }
+
+      const corp: Corporate = {
+        id: corporateId,
+        companyName: form.corporateName,
+        corporateReferenceId: form.corporateReferenceId,
+        contactName: form.fullName || undefined,
+        contactEmail: form.email || undefined,
+        createdAt: new Date().toISOString(),
+        vertical: form.setupMode === "Self Setup" ? form.vertical : undefined,
+        level: willVerify ? verificationLevel : undefined,
+        sources: willVerify ? verificationSources : undefined,
+        verificationStatus,
         latestVerificationRunId: verifyRun?.id,
         score: verifyRun?.internalScore,
       };
@@ -323,35 +341,35 @@ function NewConnection() {
 
           {form.corporateMode === "new" && (
             <div className="rounded-xl border bg-surface/40 p-5 space-y-5">
-              <div className="flex items-start gap-3">
-                <div
-                  className={
-                    "h-10 w-10 rounded-full flex items-center justify-center shrink-0 " +
-                    (form.verify ? "bg-primary-soft" : "bg-muted")
-                  }
-                >
-                  {form.verify ? (
-                    <ShieldCheck className="h-5 w-5 text-primary" />
-                  ) : (
-                    <ShieldOff className="h-5 w-5 text-muted-foreground" />
-                  )}
-                </div>
-                <div className="flex-1">
-                  <div className="font-semibold flex items-center gap-2">
-                    Verify this Corporate
-                    <Badge variant={form.verify ? "success" : "muted"}>
-                      {form.verify ? "On" : "Off"}
-                    </Badge>
-                  </div>
-                  <p className="text-sm text-muted-foreground mt-1">
-                    Select a Company Vertical, then a verification level and sources to verify this
-                    corporate inline, or skip to create it without verification.
-                  </p>
-                </div>
-                <Toggle checked={form.verify} onChange={(v) => update("verify", v)} />
+              <div className="flex items-center gap-2 text-sm">
+                <span className="font-medium text-muted-foreground">Verification:</span>
+                {verificationEnabled ? (
+                  <>
+                    <Badge variant="success">Enabled</Badge>
+                    <LevelBadge level={verificationLevel} />
+                    <span className="text-muted-foreground">{verificationSources.join(" + ")}</span>
+                  </>
+                ) : (
+                  <Badge variant="muted">Disabled</Badge>
+                )}
+                <span className="text-xs text-muted-foreground ml-1">
+                  Controlled workspace-wide in{" "}
+                  <Link
+                    to="/settings/verification-flows"
+                    className="text-primary font-medium hover:underline"
+                  >
+                    Settings
+                  </Link>
+                </span>
               </div>
 
-              {form.verify && (
+              {form.setupMode === "Invite Corporate" ? (
+                <p className="text-sm text-muted-foreground">
+                  The invited corporate will provide GST, PAN, and any other verification
+                  identifiers themselves when they complete onboarding through their own invite.
+                  This corporate is created now; verification (if enabled) happens later.
+                </p>
+              ) : (
                 <>
                   <Field label="Company Vertical" required error={errors.vertical}>
                     <Select
@@ -364,7 +382,7 @@ function NewConnection() {
                     />
                   </Field>
 
-                  {form.vertical && !verificationEnabled && (
+                  {!verificationEnabled && (
                     <div className="rounded-lg border bg-muted/40 p-3 text-xs text-muted-foreground">
                       Verification is currently turned off workspace-wide in{" "}
                       <Link
@@ -377,7 +395,7 @@ function NewConnection() {
                     </div>
                   )}
 
-                  {form.vertical && verificationEnabled && !configured && (
+                  {verificationEnabled && !configured && (
                     <div className="rounded-lg border bg-warning-soft/40 border-[oklch(0.85_0.12_75)]/50 p-3 flex items-start gap-2.5">
                       <AlertTriangle className="h-4 w-4 text-[oklch(0.53_0.15_74)] shrink-0 mt-0.5" />
                       <div className="text-xs text-muted-foreground">
@@ -394,16 +412,8 @@ function NewConnection() {
                     </div>
                   )}
 
-                  {form.vertical && verificationEnabled && configured && (
+                  {verificationEnabled && configured && (
                     <>
-                      <div className="flex items-center gap-2">
-                        <span className="text-sm font-medium">Active configuration:</span>
-                        <LevelBadge level={verificationLevel} />
-                        <span className="text-sm text-muted-foreground">
-                          {verificationSources.join(" + ")}
-                        </span>
-                      </div>
-
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
                         {verificationSources.includes("PAN") && (
                           <Field label="PAN" required error={errors.pan}>
